@@ -13,9 +13,56 @@ Bluestein-Research-Automation is an early-stage company research tool that combi
 
 The goal is automated, thorough due diligence on early-stage companies.
 
+## Commands
+
+```bash
+# Install dependencies
+pip install -r requirements.txt
+
+# Run the dev server
+uvicorn main:app --reload
+
+# Test the endpoint (replace secret accordingly)
+curl -X POST http://localhost:8000/ingest \
+  -H "Content-Type: application/json" \
+  -H "X-Webhook-Secret: change_me" \
+  -d '{"provider":"gmail","mailbox":"sourcing-inbox","message_id":"abc123","received_at":"2026-03-03T00:00:00Z"}'
+```
+
+Set `WEBHOOK_SECRET` in a `.env` file (see `.env.example`) before running.
+
+## Architecture (current)
+
+```
+main.py                      – FastAPI app; POST /ingest entry point
+email_clients/
+  __init__.py                – provider router (get_email_message)
+  base.py                    – EmailMessage + AttachmentMeta (includes content bytes)
+  gmail.py                   – Gmail API OAuth2 client; downloads attachment bytes inline
+  graph.py                   – Microsoft Graph client (MSAL client-credentials)
+parsers.py                   – parse_pitchdeck_companies(text) → list[str]
+attachment_extractor.py      – MIME-routed text extraction (PDF/PPTX/DOCX/OCR/text)
+workspace.py                 – creates runs/{run_id}/ on disk; saves raw + extracted files
+```
+
+`/ingest` flow:
+1. Validate secret
+2. Fetch email + download all attachment bytes
+3. Parse PITCHDECK subject → `companies[]`
+4. Create `runs/{run_id}/` workspace
+5. For each attachment: save raw bytes → extract text → save `.txt` file
+6. Return `{run_id, message_id, email_metadata, companies[], attachments[]}`
+
+Attachment extractor routing:
+- PDF → PyMuPDF (`fitz`), fallback pdfplumber
+- PPTX → python-pptx (slide-by-slide, labelled)
+- DOCX → python-docx
+- Images → pytesseract OCR (requires `brew install tesseract`)
+- text/* → UTF-8 decode
+
 ## Status
 
-This project is in early development — no implementation exists yet. CLAUDE.md will be updated as the codebase takes shape.
+Email ingestion + attachment extraction complete. Next: attachment-to-company matching.
 
 Below is a general outline of how the code will flow and work. 
 
