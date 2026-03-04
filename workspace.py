@@ -7,6 +7,7 @@ Disk layout:
       email.txt
       {attachment}             ← raw file
       {attachment}.txt         ← extracted text
+      evidence_corpus_{slug}.txt  ← assembled context for LLM calls
     unsorted/                  ← attachments not matched to any company
       email.txt
       {attachment}
@@ -17,6 +18,11 @@ import datetime
 import json
 import re
 from pathlib import Path
+
+_URL_RE = re.compile(
+    r"https?://[^\s\"'<>\)\]]+",
+    re.IGNORECASE,
+)
 
 
 _RUNS_DIR = Path("runs")
@@ -72,6 +78,66 @@ def save_company_assets(
             (company_dir / (filename + ".txt")).write_text(
                 extracted_texts[filename], encoding="utf-8"
             )
+
+
+def build_evidence_corpus(
+    company_dir: Path,
+    company_name: str,
+    company_slug: str,
+    email_subject: str,
+    email_body: str,
+    attachment_filenames: list[str],
+    extracted_texts: dict[str, str],
+) -> Path:
+    """Assemble a context pack from local evidence and save as evidence_corpus_{slug}.txt.
+
+    Sections included:
+      1. Email (subject + body)
+      2. Attachments (extracted text per file)
+      3. Extracted URLs (deduplicated, from email + all attachment texts)
+    """
+    parts: list[str] = []
+
+    # ── 1. Email ──────────────────────────────────────────────────────────────
+    parts.append("=== EMAIL ===")
+    if email_subject:
+        parts.append(f"Subject: {email_subject.strip()}")
+    parts.append("")
+    parts.append(email_body.strip() if email_body else "(no email body)")
+
+    # ── 2. Attachments ────────────────────────────────────────────────────────
+    parts.append("\n=== ATTACHMENTS ===")
+    if attachment_filenames:
+        for filename in attachment_filenames:
+            text = extracted_texts.get(filename, "").strip()
+            parts.append(f"--- {filename} ---")
+            parts.append(text if text else "(no text extracted)")
+    else:
+        parts.append("(no attachments assigned to this company)")
+
+    # ── 3. Extracted URLs ─────────────────────────────────────────────────────
+    all_text_sources = [email_body or ""] + [
+        extracted_texts.get(f, "") for f in attachment_filenames
+    ]
+    seen_urls: set[str] = set()
+    ordered_urls: list[str] = []
+    for source in all_text_sources:
+        for url in _URL_RE.findall(source):
+            url = url.rstrip(".,;)")  # strip trailing punctuation
+            if url not in seen_urls:
+                seen_urls.add(url)
+                ordered_urls.append(url)
+
+    parts.append("\n=== EXTRACTED URLS ===")
+    if ordered_urls:
+        parts.extend(ordered_urls)
+    else:
+        parts.append("(none found)")
+
+    corpus = "\n\n".join(parts)
+    dest = company_dir / f"evidence_corpus_{company_slug}.txt"
+    dest.write_text(corpus, encoding="utf-8")
+    return dest
 
 
 def save_matching_results(run_dir: Path, match_result: dict) -> Path:

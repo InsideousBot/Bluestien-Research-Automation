@@ -13,7 +13,8 @@ from parsers import parse_pitchdeck_companies
 from attachment_extractor import extract_text
 import workspace
 import matcher
-import researcher
+import enrichment
+import dropbox_uploader
 
 load_dotenv()
 
@@ -147,20 +148,47 @@ def ingest(
     for att_result in attachment_results:
         att_result["assigned_company"] = filename_to_company.get(att_result["filename"])
 
-    # ── 6. Build per-company workspace dirs and save assets ───────────────────
+    # ── 6. Upload matched attachments to Dropbox ──────────────────────────────
+    log.info("Uploading matched attachments to Dropbox")
+    for company in companies:
+        assigned = company_to_attachments.get(company, [])
+        if assigned:
+            upload_results = dropbox_uploader.upload_company_attachments(
+                company=company,
+                filenames=assigned,
+                raw_attachments=raw_attachments,
+            )
+            log.info("  Dropbox upload results for %r: %s", company, upload_results)
+
+    # ── 7. Build per-company workspace dirs and save assets ──────────────────
     company_slugs = {c: workspace.slugify(c) for c in companies}
     all_slugs = list(company_slugs.values()) + ["unsorted"]
     company_dirs = workspace.setup_company_dirs(run_dir, all_slugs)
     email_body = email_msg.body_plain or ""
 
+    corpus_texts: dict[str, str] = {}
     for company in companies:
+        slug = company_slugs[company]
+        assigned = company_to_attachments.get(company, [])
         workspace.save_company_assets(
-            company_dirs[company_slugs[company]],
+            company_dirs[slug],
             email_body,
-            company_to_attachments.get(company, []),
+            assigned,
             raw_attachments,
             extracted_texts,
         )
+        corpus_path = workspace.build_evidence_corpus(
+            company_dir=company_dirs[slug],
+            company_name=company,
+            company_slug=slug,
+            email_subject=email_msg.subject or "",
+            email_body=email_body,
+            attachment_filenames=assigned,
+            extracted_texts=extracted_texts,
+        )
+        corpus_texts[slug] = corpus_path.read_text(encoding="utf-8")
+        log.info("Evidence corpus written: %s (%d chars)", corpus_path, len(corpus_texts[slug]))
+
     workspace.save_company_assets(
         company_dirs["unsorted"],
         email_body,
@@ -170,29 +198,28 @@ def ingest(
     )
     workspace.save_matching_results(run_dir, match_result)
 
-    # ── 7. Research phase (search + fetch + corpus) ───────────────────────────
-    log.info("Starting research phase for %d company/companies", len(companies))
-    research_summary = researcher.research_all_companies(
+    # ── 7. LLM enrichment (OpenAI + web search, one call per company) ─────────
+    log.info("Starting enrichment for %d company/companies", len(companies))
+    enrichment_results = enrichment.enrich_all_companies(
         companies=companies,
-        run_dir=run_dir,
+        company_dirs=company_dirs,
         company_slugs=company_slugs,
-        email_body=email_body,
-        all_attachment_texts=extracted_texts,
-        company_to_attachments=company_to_attachments,
+        corpus_texts=corpus_texts,
     )
-    log.info("Research complete: %s",
-             [{r["company"]: r.get("urls_fetched")} for r in research_summary])
+    log.info("Enrichment complete: %s", [r["company"] for r in enrichment_results])
+
+    # Shape enrichment into the top-level companies array Zapier will iterate
+    companies_output = []
+    for r in enrichment_results:
+        entry = {"header_company_name": r["company"]}
+        if r["status"] == "ok":
+            entry.update(r["result"])
+        else:
+            entry["error"] = r.get("error")
+        companies_output.append(entry)
 
     return {
         "run_name": run_name,
         "message_id": payload.message_id,
-        "email_metadata": {
-            "subject": email_msg.subject,
-            "from": email_msg.from_address,
-            "received_at": email_msg.received_at,
-        },
-        "companies": companies,
-        "attachments": attachment_results,
-        "company_to_attachments": match_result["company_to_attachments"],
-        "research_summary": research_summary,
+        "companies": companies_output,
     }

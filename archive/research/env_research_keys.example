@@ -1,0 +1,15 @@
+# ── Research APIs (archived — removed from active .env) ──────────────────────
+
+# Bing Web Search API (required for search phase)
+# Create at: portal.azure.com → Bing Search v7 → Keys and Endpoint
+BING_SEARCH_API_KEY=
+
+# Google Custom Search (optional fallback)
+# API key: console.cloud.google.com → APIs & Services → Credentials
+# CSE ID:  programmablesearchengine.google.com → your engine → Setup
+GOOGLE_CSE_API_KEY=
+GOOGLE_CSE_ID=
+
+# Crunchbase API (optional — enables direct structured lookup)
+# Get at: data.crunchbase.com → API Keys
+CRUNCHBASE_API_KEY=

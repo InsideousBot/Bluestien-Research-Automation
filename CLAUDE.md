@@ -62,7 +62,11 @@ Attachment extractor routing:
 
 ## Status
 
-Email ingestion + attachment extraction complete. Next: attachment-to-company matching.
+Email ingestion, attachment extraction, attachment-to-company matching, evidence corpus assembly,
+and LLM enrichment (OpenAI Responses API + web_search_preview) complete.
+Research phase (Bing/Google/Crunchbase scraping) archived to `archive/research/`.
+
+Pipeline: ingest → parse → extract → match → workspace → evidence corpus → OpenAI enrichment → JSON
 
 Below is a general outline of how the code will flow and work. 
 
